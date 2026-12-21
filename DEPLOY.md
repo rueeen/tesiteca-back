@@ -172,20 +172,25 @@ SMTP solo se utiliza para enlaces de verificación (48 h) y recuperación (1 h),
 Aplicar `python manage.py migrate` y luego Reload. La migración `0006_renormalizar_resumen` reaplica la normalización normativa con una copia congelada del algoritmo; `0005` no se modifica. No puede reconstruir el texto original si una normalización anterior ya alteró sus saltos: esos registros requieren el texto fuente para corregirlos con fidelidad. Las nuevas cargas y ediciones usan el algoritmo corregido, con los diez casos compartidos en `tesis/tests_fixtures/resumen_casos.json`.
 
 
-## Actualizar regla de cuentas y marcas visibles
+## Actualizar cuentas y almacenamiento de PDF
+
+Activa el entorno virtual en `~/tesiteca-back`. La reducción de fotos es irreversible sin respaldo. Verifica que el respaldo descargado sea legible antes de migrar. La migración deja las copias marcadas antiguas en disco.
 
 ```bash
-cd ~/tesiteca-back
-source ~/.virtualenvs/tesiteca/bin/activate
-cp db.sqlite3 ~/db.sqlite3.respaldo-$(date +%F)
+# 1. Respaldar SQLite y private_media, y descargar el respaldo FUERA de la cuenta
 git pull
 pip install --no-cache-dir -r requirements.txt
 python manage.py migrate
-python manage.py regenerar_marcas
-python manage.py verificar_deploy
+# 2. Pulsar Reload en la pestaña Web y comprobar que un PDF abre con sus marcas
+python manage.py limpiar_huerfanos
+python manage.py limpiar_huerfanos --confirmar
+python manage.py optimizar_pdfs --dry-run --limite 5
+python manage.py optimizar_pdfs --limite 5
 ```
 
-Después pulsar **Reload**. El hotfix de sede en el listado se mantiene. La regeneración usa siempre los originales, muestra progreso y continúa si una tesis falla; revisar el resumen de errores y volver a intentar con `--id N` una vez reparado el archivo original. Requiere espacio temporal para el nuevo PDF marcado; los archivos anteriores se eliminan tras confirmar la actualización.
+Comprueba que la base y `PRIVATE_MEDIA_ROOT` correspondan a la misma instalación y revisa el recuento antes de confirmar. La limpieza incluye cualquier archivo privado sin referencia, excepto enlaces simbólicos y archivos de menos de una hora. Evita subidas simultáneas durante la limpieza.
+
+Repite la optimización en lotes de cinco hasta que no queden pendientes. Revisa los errores y reintenta con `--id N` tras reparar el archivo. Reserva espacio para guardar un PDF nuevo antes de retirar el anterior. Termina con `python manage.py verificar_deploy`.
 
 Toda cuenta necesita correo validado por enlace y aprobación registrada. Aprobar antes del correo mantiene PENDIENTE_VERIFICACION y al validar queda ACTIVA; validar antes mantiene PENDIENTE_APROBACION hasta la aprobación. La lista blanca sigue preaprobando con `PREAPROBACION_LISTA_BLANCA=True` (default); poner False obliga a resolver las solicitudes desde el panel. No deshabilita el requisito de correo en ninguno de los dos modos.
 

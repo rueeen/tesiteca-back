@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from usuarios.models import Rol
 from .models import Tesis, AutorTesis, MaterialAdicional, Estado
-from .marca_agua import generar_marca_fija
+from .optimizacion import optimizar_pdf
 
 
 def validar_pdf(archivo, instancia=None):
@@ -49,7 +49,10 @@ def guardar_tesis(datos, usuario, instancia=None):
     publicar = datos.pop("publicar", False)
     contenido, metadatos = validar_pdf(archivo, instancia) if archivo else (None, {})
     tesis = instancia or Tesis(subido_por=usuario)
-    anteriores = [f.name for f in [tesis.pdf_original, tesis.pdf_marcado] if f.name]
+    if contenido is not None:
+        contenido, tesis.pdf_optimizado = optimizar_pdf(contenido)
+        metadatos["tamano_bytes"] = len(contenido)
+    anterior = tesis.pdf_original.name
     nuevos = []
     try:
         with transaction.atomic():
@@ -70,14 +73,6 @@ def guardar_tesis(datos, usuario, instancia=None):
                 )
                 nuevos.append(tesis.pdf_original.name)
             tesis.save()
-            if contenido is not None or (
-                instancia and any(k in datos for k in ["carrera", "anio"])
-            ):
-                try:
-                    generar_marca_fija(tesis)
-                finally:
-                    if tesis.pdf_marcado.name not in anteriores:
-                        nuevos.append(tesis.pdf_marcado.name)
             if autores is not None:
                 tesis.autores.all().delete()
                 if usuario.rol == Rol.ESTUDIANTE and not any(
@@ -113,21 +108,15 @@ def guardar_tesis(datos, usuario, instancia=None):
                 from notificaciones.servicios import avisar_revisores
 
                 avisar_revisores(tesis, usuario)
-            if nuevos:
-                mantener = {tesis.pdf_original.name, tesis.pdf_marcado.name}
+            if nuevos and anterior and anterior != tesis.pdf_original.name:
                 transaction.on_commit(
-                    lambda: [
-                        tesis.pdf_original.storage.delete(n)
-                        for n in anteriores
-                        if n not in mantener
-                    ],
-                    robust=True,
+                    lambda: tesis.pdf_original.storage.delete(anterior), robust=True
                 )
         tesis._prefetched_objects_cache = {}
         return tesis
     except Exception as exc:
         for nombre in nuevos:
-            if nombre and nombre not in anteriores:
+            if nombre and nombre != anterior:
                 tesis.pdf_original.storage.delete(nombre)
         if (
             isinstance(exc, IntegrityError)

@@ -3,8 +3,7 @@ from math import hypot, sqrt
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from pypdf import PdfReader, PdfWriter, Transformation
-from django.core.files.base import ContentFile
-from django.db import transaction
+from pypdf.generic import NameObject
 from django.utils import timezone
 
 TEXTO_DIAGONAL = "INACAP · Biblioteca de Tesis · Uso académico exclusivo"
@@ -14,6 +13,10 @@ def _marcar(origen, dibujar):
     lector = PdfReader(origen)
     salida = PdfWriter()
     for pagina in lector.pages:
+        # La deduplicación puede compartir un flujo entre cajas o rotaciones distintas.
+        contenido = pagina.get_contents()
+        if contenido is not None:
+            pagina[NameObject("/Contents")] = contenido
         if pagina.rotation:
             pagina.transfer_rotation_to_content()
         visible = pagina.cropbox
@@ -64,7 +67,9 @@ def _rotulo(c, texto, ancho, alto, encabezado=False):
     c.restoreState()
 
 
-def generar_marca_fija(tesis):
+def aplicar_marcas(origen, tesis, usuario, ip):
+    fecha = timezone.localtime().strftime("%Y-%m-%d %H:%M:%S %Z")
+
     def dibujar(c, ancho, alto):
         # El límite geométrico mantiene visibles las tres diagonales, incluso en horizontal.
         largo_maximo = 2 * sqrt(2) * max(1, min(ancho / 2 - 10, alto / 4 - 10))
@@ -100,33 +105,6 @@ def generar_marca_fija(tesis):
             ancho,
             alto,
         )
-
-    with tesis.pdf_original.open("rb") as original:
-        marcado = _marcar(original, dibujar)
-    tesis.pdf_marcado.save("marcado.pdf", ContentFile(marcado.getvalue()), save=False)
-    tesis.save(update_fields=["pdf_marcado"])
-
-
-def regenerar_marca(tesis):
-    anterior = tesis.pdf_marcado.name
-    storage = tesis.pdf_marcado.storage
-    try:
-        with transaction.atomic():
-            generar_marca_fija(tesis)
-            if anterior and anterior != tesis.pdf_marcado.name:
-                transaction.on_commit(lambda: storage.delete(anterior), robust=True)
-    except Exception:
-        nuevo = tesis.pdf_marcado.name
-        if nuevo and nuevo != anterior:
-            storage.delete(nuevo)
-        tesis.pdf_marcado.name = anterior
-        raise
-
-
-def aplicar_marca_lector(ruta_pdf, usuario, ip):
-    fecha = timezone.localtime().strftime("%Y-%m-%d %H:%M:%S %Z")
-
-    def dibujar(c, ancho, alto):
         _rotulo(
             c,
             f"Consultado por {usuario.email} · {fecha} · IP {ip}",
@@ -135,4 +113,4 @@ def aplicar_marca_lector(ruta_pdf, usuario, ip):
             encabezado=True,
         )
 
-    return _marcar(ruta_pdf, dibujar)
+    return _marcar(origen, dibujar)

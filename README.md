@@ -91,11 +91,11 @@ Listado: `id,titulo,resumen,autores` (nombres), `carrera` (objeto), `sede: SedeM
 
 Detalle y elementos de `mis-tesis/`/`pendientes/`: además incluye resumen completo, sede anidada, estado/estado_nombre, observación, subido_por/revisado_por anidados, fechas, autores `{nombre_completo,email}`, materiales, `pdf` protegido y flags `puede_editar,puede_revisar,puede_reenviar`.
 
-**El período es el semestre del año académico**, no el nivel de carrera. Escritura `periodo=1|2`; lectura `periodo:{id:1,nombre:"Primer semestre"}` y `periodo_texto:"2026 · Primer semestre"` (segundo si 2). Los registros antiguos sin período conservan null y muestran el año en `periodo_texto`.
+**Período académico.** En POST se requiere `periodo` con valor 1 (Otoño) o 2 (Primavera). En PATCH se puede omitir. Ninguno admite `null` ni valores vacíos. El listado y el detalle devuelven, por ejemplo, `"periodo": {"id": 1, "nombre": "Otoño"}` y `"periodo_texto": "2026 · Otoño"`. Las tesis antiguas sin período conservan `null` y muestran solo el año.
 
 `POST /api/tesis/` y `PATCH /api/tesis/{id}/` aceptan multipart: `titulo,resumen,palabras_clave,tipo,anio,periodo,carrera,sede,profesor_guia,pdf,autores,repositorio_url?,publicar?`. PDF obligatorio al crear. Sede por defecto la del usuario; si no tiene sede, solo puede omitirse cuando hay una única activa. Usuarios no ADMIN no pueden subir a otra sede. Autores es JSON `[{nombre_completo,email}]`; palabras clave acepta CSV o JSON de strings, recorta espacios y deduplica sin distinguir mayúsculas.
 
-El resumen normaliza saltos del PDF, reúne palabras cortadas con guion, mantiene párrafos/viñetas y colapsa espacios. Se aplica al escribir y mediante migración a las tesis existentes. La creación del PDF y su marca se revierte ante fallos y se limpian archivos nuevos.
+El resumen normaliza saltos del PDF, reúne palabras cortadas con guion, mantiene párrafos/viñetas y colapsa espacios. Se aplica al escribir y mediante migración a las tesis existentes. Si falla la escritura se limpia el nuevo PDF. Al reemplazarlo se borra el anterior después del commit.
 
 Acciones: `/api/tesis/mis-tesis/`, `pendientes/`, `/{id}/aprobar/`, `rechazar/` con observación, `reenviar/`. El autor solo edita/elimina BORRADOR o RECHAZADA. Los revisores reciben avisos solo de tesis de su sede. Materiales `solo_carrera` siguen restringidos por carrera (y por área/sede del director), ocultando URL/descarga cuando no hay permiso.
 
@@ -147,7 +147,13 @@ Columnas exactas `nombre,ciudad,region,orden`. Región acepta nombre o número r
 
 ## PDFs, notificaciones y despliegue
 
-PDFs en `PRIVATE_MEDIA_ROOT`, **nunca público ni static**. Validación de tamaño, firma, cifrado, SHA-256 único y extracción de texto. Marca fija con tamaño/rotación/origen de página y marca del lector con email, fecha e IP validada por proxy. `/api/tesis/{id}/pdf/` requiere JWT y devuelve inline/no-store/nosniff; `pdf-original/` solo ADMIN. Las marcas ayudan a la trazabilidad, no impiden capturas.
+Se guarda **un solo PDF por tesis** en `PRIVATE_MEDIA_ROOT`, siempre privado. Se comprueban tamaño, formato y cifrado. El SHA-256 único, el texto y el número de páginas corresponden a la subida. `tamano_bytes` mide el archivo almacenado. Solo ADMIN puede consultar `pdf-original/`, que entrega esa versión sin marcas y puede estar optimizada.
+
+`GET /api/tesis/{id}/pdf/` requiere JWT. En una pasada en memoria dibuja la marca fija con carrera y año actuales y la del lector con correo, fecha e IP. Devuelve el documento inline con `no-store` y `nosniff`. Si el marcado falla, devuelve un error sin entregar el original. No se guarda ni se cachea la copia marcada.
+
+La optimización comprime flujos y deduplica objetos sin pérdida. Con `PDF_OPTIMIZAR_IMAGENES=True` reduce fotos JPEG RGB o grises a un máximo de `PDF_IMAGEN_MAX_PX=1600` por lado y calidad `PDF_IMAGEN_CALIDAD=75`, solo con ahorro de al menos un 10 % por foto. Omite transparencias, imágenes de más de 40 MP, imágenes inline y formularios. No modifica PDF firmados ni materiales adicionales. Se conserva la subida si hay errores o no se ahorra espacio.
+
+Si se exceden `PDF_OPTIMIZAR_SEGUNDOS=8` durante el paso de fotos, se conserva la versión sin pérdida y queda pendiente. `python manage.py optimizar_pdfs --dry-run --limite 5` estima el ahorro de pendientes sin límite de tiempo. Quita `--dry-run` para aplicar, o usa `--id N` para una tesis. Revisa [DEPLOY.md](DEPLOY.md) antes de eliminar huérfanos o reducir fotos.
 
 Notificaciones persistidas: `GET /api/notificaciones/?leida=false&desde_id=`, `resumen/`, `POST /{id}/leer/`, `leer-todas/`. Tipo nuevo `SOLICITUD_ACCESO`, enlace `/solicitudes`. Solo propias; polling no pierde datos. WS es opcional para planes compatibles: ticket de un solo uso/30 s en `/api/notificaciones/ticket/`, nunca JWT en query strings; orígenes permitidos y grupo por usuario. El plan gratuito mantiene `NOTIFICACIONES_WS=False`.
 
@@ -167,13 +173,13 @@ Pruebas con correo en memoria, PDFs temporales y una base anterior migrada en un
 
 Demo: demo1/demo2 estudiantes IEI; demo3 estudiante AP; demo4 coordinador AP; demo5 coordinador IEI; demo6 director del área; todos en `@inacapmail.cl` como fixtures ficticios heredados. Sus cuentas existentes ya validadas usan recuperación para establecer contraseña; los nuevos ejemplos quedan preaprobados y deben reenviar/validar el enlace antes de recuperar la contraseña. Solo las cuentas reales nuevas respetan la regla de dominio del registro. 15 tesis: 11 publicadas, 3 en revisión, 1 rechazada. Los ejemplos alternan Proyecto integrado (impares) y Proyecto de título (pares); el seed también actualiza ese campo en los ejemplos existentes sin regenerar sus PDFs. `--reset-ejemplos` reemplaza las tesis «Demo » y sus PDFs; no usar en producción sin revisar los datos que se van a eliminar.
 
-## Regla de cuenta y actualización de marcas
+## Regla de cuenta y marcas visibles
 
 ACTIVA requiere correo validado y una SolicitudAcceso APROBADA. Ambos pasos pueden ocurrir en cualquier orden; una aprobación previa se conserva hasta que se valide el enlace. Login, refresh y cambio de contraseña usan la misma regla (`is_active`, ACTIVA y fecha de verificación), sin consultar la lista blanca para decidir la sesión. La aprobación sincroniza el registro de autorizados; desactivarlo sigue revocando las sesiones. `mantenimiento` crea los autorizados faltantes de cuentas activas y muestra el total.
 
 El admin de Django crea usuarios aprobados pero pendientes de verificación y envía un enlace; no permite activar una cuenta sin correo validado. Las nuevas cuentas de ORM/manager también parten pendientes, sin dar por verificado el correo. La migración conserva las cuentas legadas operativas con correo y aprobación registrados.
 
-Las marcas usan el área visible CropBox después de normalizar rotación, tres diagonales con relleno oscuro/contorno blanco y rótulos sobre fondo blanco semiopaco. `python manage.py regenerar_marcas` actualiza todas desde los originales; `--id N` selecciona una. Muestra progreso, continúa ante errores y comparte la regeneración segura con el admin, eliminando el archivo marcado anterior solo después del commit. Ver [DEPLOY.md](DEPLOY.md) para la actualización.
+Las marcas usan el área visible CropBox después de normalizar rotación, tres diagonales con relleno oscuro/contorno blanco y rótulos sobre fondo blanco semiopaco.
 
 ## Privacidad y protección de datos
 

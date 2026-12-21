@@ -193,6 +193,7 @@ class PrivacidadTests(APITestCase):
                 resumen="Resumen",
                 tipo=TipoTrabajo.PROYECTO_INTEGRADO,
                 anio=2026,
+                periodo=1,
                 carrera=self.carrera.pk,
                 profesor_guia="Guía",
                 pdf=pdf_demo("Autorización"),
@@ -241,7 +242,7 @@ class PrivacidadTests(APITestCase):
         )
         archivos = [
             (f.storage, f.name)
-            for f in [borrador.pdf_original, borrador.pdf_marcado, material.archivo]
+            for f in [borrador.pdf_original, material.archivo]
         ]
         lectura = self.lectura(publicada)
         UsuarioAutorizado.objects.create(

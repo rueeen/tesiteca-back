@@ -3,6 +3,11 @@ from django.conf import settings
 from .almacenamiento import privado, ruta_privada
 
 
+class Periodo(models.IntegerChoices):
+    OTONO = 1, "Otoño"
+    PRIMAVERA = 2, "Primavera"
+
+
 class Estado(models.TextChoices):
     BORRADOR = "BORRADOR", "Borrador"
     EN_REVISION = "EN_REVISION", "En revisión"
@@ -26,7 +31,7 @@ class Tesis(models.Model):
     tipo = models.CharField(max_length=30, choices=TipoTrabajo.choices)
     anio = models.PositiveIntegerField()
     periodo = models.PositiveSmallIntegerField(
-        choices=[(1, "1"), (2, "2")], null=True, blank=True
+        choices=Periodo.choices, null=True, blank=True
     )
     carrera = models.ForeignKey("academico.Carrera", on_delete=models.PROTECT)
     sede = models.ForeignKey("academico.Sede", on_delete=models.PROTECT)
@@ -47,7 +52,7 @@ class Tesis(models.Model):
     )
     fecha_publicacion = models.DateTimeField(null=True, blank=True)
     pdf_original = models.FileField(storage=privado, upload_to=ruta_privada)
-    pdf_marcado = models.FileField(storage=privado, upload_to=ruta_privada)
+    pdf_optimizado = models.BooleanField(default=False, editable=False)
     hash_sha256 = models.CharField(max_length=64, unique=True)
     num_paginas = models.PositiveIntegerField(default=0)
     tamano_bytes = models.PositiveIntegerField(default=0)

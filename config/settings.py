@@ -208,3 +208,7 @@ RETENCION_CUENTAS_INACTIVAS_DIAS = config(
     "RETENCION_CUENTAS_INACTIVAS_DIAS", default=0, cast=int
 )
 CONTACTO_PRIVACIDAD = config("CONTACTO_PRIVACIDAD", default="")
+PDF_OPTIMIZAR_IMAGENES = config("PDF_OPTIMIZAR_IMAGENES", default=True, cast=bool)
+PDF_IMAGEN_MAX_PX = config("PDF_IMAGEN_MAX_PX", default=1600, cast=int)
+PDF_IMAGEN_CALIDAD = config("PDF_IMAGEN_CALIDAD", default=75, cast=int)
+PDF_OPTIMIZAR_SEGUNDOS = config("PDF_OPTIMIZAR_SEGUNDOS", default=8, cast=float)

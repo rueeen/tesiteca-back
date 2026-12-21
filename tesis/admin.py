@@ -1,7 +1,6 @@
 from django.contrib import admin
 from django.utils import timezone
 from .models import Tesis, AutorTesis, MaterialAdicional, RegistroAcceso, Estado
-from .marca_agua import regenerar_marca
 
 
 @admin.register(Tesis)
@@ -9,8 +8,8 @@ class TesisAdmin(admin.ModelAdmin):
     list_display = ["titulo", "carrera", "anio", "estado", "subido_por"]
     list_filter = ["carrera", "estado", "anio"]
     search_fields = ["titulo", "resumen", "autores__nombre_completo"]
-    exclude = ["pdf_original", "pdf_marcado"]
-    actions = ["aprobar", "regenerar"]
+    exclude = ["pdf_original"]
+    actions = ["aprobar"]
 
     @admin.action(description="Aprobar")
     def aprobar(self, request, queryset):
@@ -20,16 +19,6 @@ class TesisAdmin(admin.ModelAdmin):
             revisado_por=request.user,
             observacion_revision="",
         )
-
-    @admin.action(description="Regenerar marca de agua")
-    def regenerar(self, request, queryset):
-        for tesis in queryset:
-            try:
-                regenerar_marca(tesis)
-            except Exception:
-                self.message_user(
-                    request, f"No se pudo regenerar la tesis {tesis.pk}", level="ERROR"
-                )
 
 
 @admin.register(AutorTesis)

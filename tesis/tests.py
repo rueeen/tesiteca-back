@@ -20,7 +20,7 @@ from academico.models import Area, Carrera, Sede
 from usuarios.models import Usuario, UsuarioAutorizado, Rol, IntentoLogin, EstadoCuenta
 from .models import Tesis, Estado, MaterialAdicional, RegistroAcceso, TipoTrabajo
 from .servicios import guardar_tesis
-from .marca_agua import aplicar_marca_lector
+from .marca_agua import aplicar_marcas
 from .serializers import MaterialSerializer
 from .almacenamiento import privado
 
@@ -348,8 +348,8 @@ class BackendTests(APITestCase):
 
     def test_marca_fija_y_dinamica_paginas_rotadas(self):
         tesis = self.tesis(pdf=pdf_demo(rotado=True))
-        with tesis.pdf_marcado.open("rb") as archivo:
-            lector = PdfReader(archivo)
+        with tesis.pdf_original.open("rb") as archivo:
+            lector = PdfReader(aplicar_marcas(archivo, tesis, self.alumno, "127.0.0.1"))
             self.assertEqual(len(lector.pages), 2)
             for p in lector.pages:
                 self.assertIn("INACAP", p.extract_text())
@@ -416,6 +416,7 @@ class BackendTests(APITestCase):
             "tipo": TipoTrabajo.PROYECTO_TITULO,
             "autoriza_publicacion": True,
             "anio": 2026,
+            "periodo": 1,
             "carrera": self.ap.pk,
             "sede": self.sede.pk,
             "profesor_guia": "Guía",
@@ -474,12 +475,10 @@ class BackendTests(APITestCase):
         self.assertEqual(tesis.estado, Estado.PUBLICADA)
         self.assertEqual(tesis.revisado_por, self.coordinador)
 
-    def test_fallo_marca_revierte_db_y_archivos(self):
+    def test_fallo_guardado_revierte_db_y_archivos(self):
         from pathlib import Path
 
-        with patch(
-            "tesis.servicios.generar_marca_fija", side_effect=RuntimeError("Fallo")
-        ):
+        with patch("tesis.servicios.Tesis.save", side_effect=RuntimeError("Fallo")):
             with self.assertRaises(RuntimeError):
                 self.tesis()
         self.assertEqual(Tesis.objects.count(), 0)
@@ -683,6 +682,7 @@ class BackendTests(APITestCase):
             "tipo": TipoTrabajo.PROYECTO_TITULO,
             "autoriza_publicacion": True,
             "anio": 2026,
+            "periodo": 1,
             "carrera": self.ap.pk,
             "profesor_guia": "Guía",
             "autores": "[]",
@@ -851,15 +851,15 @@ class BackendTests(APITestCase):
             if "Prohibida su reproducción" in texto or "Consultado por" in texto:
                 posiciones.append((texto, cm[4] + tm[4], cm[5] + tm[5]))
 
-        with tesis.pdf_marcado.open("rb") as marcado:
-            lector = PdfReader(marcado)
+        with tesis.pdf_original.open("rb") as marcado:
+            salida = aplicar_marcas(marcado, tesis, self.alumno, "127.0.0.1")
+            lector = PdfReader(salida)
             self.assertEqual(tuple(lector.pages[0].mediabox), (50, 50, 500, 750))
             self.assertEqual(len(lector.pages), 2)
             for pagina in lector.pages:
                 pagina.extract_text(visitor_text=visitar)
-            self.assertEqual([pos[2] for pos in posiciones], [60, 60])
-        with tesis.pdf_marcado.open("rb") as marcado:
-            salida = aplicar_marca_lector(marcado, self.alumno, "127.0.0.1")
+            pies = [pos[2] for pos in posiciones if "Prohibida" in pos[0]]
+            self.assertEqual(pies, [60, 60])
         posiciones.clear()
         pagina = PdfReader(salida).pages[0]
         texto = pagina.extract_text(visitor_text=visitar)
@@ -968,15 +968,13 @@ class BackendTests(APITestCase):
         self.assertEqual(
             ejemplos.filter(tipo=TipoTrabajo.PROYECTO_INTEGRADO).count(), 8
         )
-        anterior = set(ejemplos.values_list("pdf_original", flat=True)) | set(
-            ejemplos.values_list("pdf_marcado", flat=True)
-        )
+        anterior = set(ejemplos.values_list("pdf_original", flat=True))
         sembrar(True)
         self.assertEqual(ejemplos.count(), 15)
         self.assertTrue(all(not privado.exists(nombre) for nombre in anterior))
         sembrar(True)
         self.assertEqual(ejemplos.count(), 15)
-        self.assertEqual(len(list(Path(self.directorio).rglob("*.pdf"))), 30)
+        self.assertEqual(len(list(Path(self.directorio).rglob("*.pdf"))), 15)
 
     def test_notificaciones_revision_aprobacion_rechazo_y_reenvio(self):
         from notificaciones.models import Notificacion, TipoNotificacion
@@ -1207,11 +1205,9 @@ class BackendTests(APITestCase):
             r = self.client.get("/api/tesis/?region=RM")
             self.assertEqual(r.data["count"], 1)
             self.assertEqual(
-                r.data["results"][0]["periodo"], {"id": 2, "nombre": "Segundo semestre"}
+                r.data["results"][0]["periodo"], {"id": 2, "nombre": "Primavera"}
             )
-            self.assertEqual(
-                r.data["results"][0]["periodo_texto"], "2025 · Segundo semestre"
-            )
+            self.assertEqual(r.data["results"][0]["periodo_texto"], "2025 · Primavera")
             self.assertEqual(self.client.get("/api/tesis/?region=XV").data["count"], 0)
         with override_settings(VISIBILIDAD_ENTRE_SEDES=False):
             self.assertEqual(self.client.get("/api/tesis/").data["count"], 0)
@@ -1359,81 +1355,45 @@ class BackendTests(APITestCase):
         original = BytesIO()
         escritor.write(original)
         tesis = self.tesis(pdf=SimpleUploadedFile("variadas.pdf", original.getvalue()))
-        with tesis.pdf_marcado.open("rb") as archivo:
-            fijo = archivo.read()
+        self.login(self.alumno)
+        respuesta = self.client.get(f"/api/tesis/{tesis.pk}/pdf/")
+        self.assertEqual(respuesta.status_code, 200)
 
-        def comprobar(datos, lector_personal=False):
-            lector = PdfReader(BytesIO(datos))
-            self.assertEqual(len(lector.pages), 5)
-            for numero, pagina in enumerate(lector.pages):
-                posiciones = []
+        lector = PdfReader(BytesIO(b"".join(respuesta.streaming_content)))
+        self.assertEqual(len(lector.pages), 5)
+        for numero, pagina in enumerate(lector.pages):
+            posiciones = []
 
-                def visitar(texto, cm, tm, fuente, tamano):
-                    if (
-                        TEXTO_DIAGONAL in texto
-                        or "Prohibida su reproducción" in texto
-                        or "Consultado por" in texto
-                    ):
-                        x = cm[0] * tm[4] + cm[2] * tm[5] + cm[4]
-                        y = cm[1] * tm[4] + cm[3] * tm[5] + cm[5]
-                        posiciones.append((texto, x, y))
+            def visitar(texto, cm, tm, fuente, tamano):
+                if (
+                    TEXTO_DIAGONAL in texto
+                    or "Prohibida su reproducción" in texto
+                    or "Consultado por" in texto
+                ):
+                    x = cm[0] * tm[4] + cm[2] * tm[5] + cm[4]
+                    y = cm[1] * tm[4] + cm[3] * tm[5] + cm[5]
+                    posiciones.append((texto, x, y))
 
-                texto = pagina.extract_text(visitor_text=visitar)
-                with self.subTest(pagina=numero, lector=lector_personal):
-                    self.assertGreaterEqual(texto.count(TEXTO_DIAGONAL), 3)
-                    self.assertIn("Prohibida su reproducción", texto)
-                    if lector_personal:
-                        self.assertIn("Consultado por", texto)
-                    caja = pagina.cropbox
-                    for etiqueta, x, y in posiciones:
-                        self.assertTrue(
-                            float(caja.left) <= x <= float(caja.right),
-                            (etiqueta, x, caja),
-                        )
-                        self.assertTrue(
-                            float(caja.bottom) <= y <= float(caja.top),
-                            (etiqueta, y, caja),
-                        )
-                    self.assertIn(b"2 Tr", pagina.get_contents().get_data())
-                    estados = pagina["/Resources"]["/ExtGState"].values()
+            texto = pagina.extract_text(visitor_text=visitar)
+            with self.subTest(pagina=numero):
+                self.assertEqual(texto.count(TEXTO_DIAGONAL), 3)
+                self.assertIn("Prohibida su reproducción", texto)
+                self.assertIn("Consultado por", texto)
+                caja = pagina.cropbox
+                for etiqueta, x, y in posiciones:
                     self.assertTrue(
-                        any(isclose(float(e.get("/CA", 0)), 0.35) for e in estados)
+                        float(caja.left) <= x <= float(caja.right),
+                        (etiqueta, x, caja),
                     )
-
-        comprobar(fijo)
-        marcado = aplicar_marca_lector(BytesIO(fijo), self.alumno, "127.0.0.1")
-        comprobar(marcado.getvalue(), True)
-
-    def test_regenerar_marcas_filtra_y_continua_si_falla(self):
-        from django.core.management import call_command
-        from io import StringIO
-
-        a = self.tesis(titulo="Para regenerar A")
-        b = self.tesis(titulo="Para regenerar B")
-        salida = StringIO()
-        with self.captureOnCommitCallbacks(execute=True):
-            call_command("regenerar_marcas", id=a.pk, stdout=salida)
-        a.refresh_from_db()
-        self.assertIn("Regeneradas: 1", salida.getvalue())
-        from .marca_agua import regenerar_marca
-
-        def regeneracion(tesis):
-            if tesis.pk == a.pk:
-                raise OSError("Original no disponible")
-            return regenerar_marca(tesis)
-
-        with patch(
-            "tesis.management.commands.regenerar_marcas.regenerar_marca",
-            side_effect=regeneracion,
-        ):
-            with self.assertLogs(
-                "tesis.management.commands.regenerar_marcas", level="ERROR"
-            ):
-                salida = StringIO()
-                errores = StringIO()
-                with self.captureOnCommitCallbacks(execute=True):
-                    call_command("regenerar_marcas", stdout=salida, stderr=errores)
-        self.assertIn("Regeneradas: 1; errores: 1; total: 2", salida.getvalue())
+                    self.assertTrue(
+                        float(caja.bottom) <= y <= float(caja.top),
+                        (etiqueta, y, caja),
+                    )
+                self.assertIn(b"2 Tr", pagina.get_contents().get_data())
+                estados = pagina["/Resources"]["/ExtGState"].values()
+                self.assertTrue(
+                    any(isclose(float(e.get("/CA", 0)), 0.35) for e in estados)
+                )
 
     def test_rechaza_tipos_retirados_y_desconocidos_en_post_y_patch(self):
         import importlib
@@ -1485,3 +1445,170 @@ class BackendTests(APITestCase):
         )
         self.assertEqual(cambio.status_code, 200, cambio.data)
         self.assertEqual(cambio.data["tipo"]["id"], TipoTrabajo.PROYECTO_INTEGRADO)
+
+    def test_error_marcado_no_expone_original_ni_registra_lectura(self):
+        tesis = self.tesis()
+        self.login(self.alumno)
+        with (
+            patch("tesis.views.aplicar_marcas", side_effect=RuntimeError),
+            self.assertLogs("tesis.views", level="ERROR"),
+        ):
+            r = self.client.get(f"/api/tesis/{tesis.pk}/pdf/")
+        self.assertEqual(r.status_code, 500)
+        self.assertNotIn(b"%PDF", r.content)
+        self.assertFalse(RegistroAcceso.objects.exists())
+
+    def test_periodo_obligatorio_y_patch_legacy(self):
+        self.login(self.admin)
+        tesis = self.tesis()
+        url = f"/api/tesis/{tesis.pk}/"
+        r = self.client.patch(url, {"titulo": "Anterior"}, format="json")
+        self.assertIsNone(r.data["periodo"])
+        self.assertEqual(r.data["periodo_texto"], "2025")
+        for valor in (0, 3, "texto", "", None):
+            with self.subTest(valor=valor):
+                r = self.client.patch(url, {"periodo": valor}, format="json")
+                self.assertEqual(r.status_code, 400)
+                self.assertEqual(
+                    r.data["periodo"][0],
+                    "Período inválido. Usa 1 (Otoño) o 2 (Primavera).",
+                )
+        datos = self.datos_subida()
+        del datos["periodo"]
+        r = self.client.post("/api/tesis/", datos, format="multipart")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("periodo", r.data)
+        for numero, nombre in [(1, "Otoño"), (2, "Primavera")]:
+            datos = self.datos_subida(nombre)
+            datos["periodo"] = numero
+            r = self.client.post("/api/tesis/", datos, format="multipart")
+            self.assertEqual(r.status_code, 201, r.data)
+            self.assertEqual(r.data["periodo"], {"id": numero, "nombre": nombre})
+            self.assertEqual(r.data["periodo_texto"], f"2026 · {nombre}")
+
+    def test_un_pdf_optimizado_y_duplicado(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from .test_optimizacion import pdf_foto
+
+        self.login(self.admin)
+        original = pdf_foto()
+        for estado in (201, 400):
+            datos = self.datos_subida()
+            datos["pdf"] = SimpleUploadedFile("foto.pdf", original)
+            r = self.client.post("/api/tesis/", datos, format="multipart")
+            self.assertEqual(r.status_code, estado, r.data)
+        self.assertIn("Este PDF ya fue subido", str(r.data))
+        tesis = Tesis.objects.get()
+        self.assertEqual(len(list(Path(self.directorio).rglob("*.pdf"))), 1)
+        self.assertEqual(tesis.hash_sha256, sha256(original).hexdigest())
+        self.assertTrue(tesis.pdf_optimizado)
+        self.assertEqual(tesis.tamano_bytes, tesis.pdf_original.size)
+        self.assertLess(tesis.tamano_bytes, len(original))
+
+    def test_subida_sin_ahorro_y_error_de_optimizacion(self):
+        from pathlib import Path
+        from .test_optimizacion import serializar
+
+        self.login(self.admin)
+        escritor = PdfWriter()
+        escritor.add_blank_page(300, 400)
+        original = serializar(escritor)
+        datos = self.datos_subida()
+        datos["pdf"] = SimpleUploadedFile("minimo.pdf", original)
+        r = self.client.post("/api/tesis/", datos, format="multipart")
+        self.assertEqual(r.status_code, 201, r.data)
+        tesis = Tesis.objects.get()
+        self.assertEqual(Path(tesis.pdf_original.path).read_bytes(), original)
+        self.assertTrue(tesis.pdf_optimizado)
+
+        datos = self.datos_subida("Fallo")
+        original = datos["pdf"].read()
+        datos["pdf"].seek(0)
+        with (
+            patch("tesis.optimizacion.PdfWriter", side_effect=RuntimeError),
+            self.assertLogs("tesis.optimizacion", "WARNING"),
+        ):
+            r = self.client.post("/api/tesis/", datos, format="multipart")
+        self.assertEqual(r.status_code, 201, r.data)
+        tesis = Tesis.objects.get(pk=r.data["id"])
+        self.assertEqual(Path(tesis.pdf_original.path).read_bytes(), original)
+        self.assertFalse(tesis.pdf_optimizado)
+
+    def test_optimizar_lotes(self):
+        from io import StringIO
+        from pathlib import Path
+        from django.core.management import call_command
+
+        rota = self.tesis(titulo="Inaccesible")
+        Path(rota.pdf_original.path).unlink()
+        tesis = self.tesis()
+        anterior = Path(tesis.pdf_original.path)
+        with anterior.open("ab") as archivo:
+            archivo.write(b" " * 4096)
+        Tesis.objects.update(pdf_optimizado=False)
+        salida = StringIO()
+        call_command(
+            "optimizar_pdfs", dry_run=True, id=tesis.pk, limite=1, stdout=salida
+        )
+        self.assertFalse(Tesis.objects.filter(pdf_optimizado=True).exists())
+        self.assertTrue(anterior.exists())
+        errores = StringIO()
+        huella = tesis.hash_sha256
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("optimizar_pdfs", stdout=salida, stderr=errores)
+            self.assertTrue(anterior.exists())
+        self.assertIn(f"Tesis {rota.pk}", errores.getvalue())
+        self.assertFalse(anterior.exists())
+        tesis.refresh_from_db()
+        self.assertTrue(tesis.pdf_optimizado)
+        self.assertEqual(tesis.hash_sha256, huella)
+        self.assertEqual(tesis.tamano_bytes, tesis.pdf_original.size)
+        with patch(
+            "tesis.management.commands.optimizar_pdfs.optimizar_pdf"
+        ) as optimizar:
+            call_command("optimizar_pdfs", id=tesis.pk, stdout=salida)
+            optimizar.assert_not_called()
+
+    def test_limpieza_privada(self):
+        import os
+        from io import StringIO
+        from pathlib import Path
+        from django.core.management import call_command, CommandError
+        from usuarios.models import ImportacionLote
+
+        raiz = Path(self.directorio)
+        viejo = raiz / "viejo.pdf"
+        viejo.write_bytes(b"pdf")
+        reciente = raiz / "nuevo.pdf"
+        reciente.touch()
+        enlace = raiz / "enlace"
+        enlace.symlink_to(reciente)
+        with override_settings(PRIVATE_MEDIA_ROOT=raiz):
+            with self.assertRaises(CommandError):
+                call_command("limpiar_huerfanos", confirmar=True)
+            tesis = self.tesis()
+            material = MaterialAdicional.objects.create(
+                tesis=tesis,
+                tipo="ARCHIVO",
+                titulo="Adjunto",
+                archivo=SimpleUploadedFile("extra.txt", b"hola"),
+            )
+            lote = ImportacionLote.objects.create(
+                creado_por=self.admin, archivo=SimpleUploadedFile("datos.csv", b"a,b")
+            )
+            protegidos = [
+                Path(f.path)
+                for f in (tesis.pdf_original, material.archivo, lote.archivo)
+            ]
+            for ruta in [viejo, *protegidos]:
+                os.utime(ruta, (1, 1))
+            salida = StringIO()
+            call_command("limpiar_huerfanos", stdout=salida)
+            self.assertIn("1 archivos, 3 bytes", salida.getvalue())
+            self.assertTrue(viejo.exists())
+            call_command("limpiar_huerfanos", confirmar=True, stdout=salida)
+            self.assertFalse(viejo.exists())
+            self.assertTrue(
+                all(ruta.exists() for ruta in [*protegidos, reciente, enlace])
+            )

@@ -1,5 +1,6 @@
 from privacidad.utils import truncar_ip, familia_user_agent
 import ipaddress
+import logging
 from pathlib import Path
 from rest_framework.permissions import IsAuthenticated
 from django.db import transaction
@@ -21,7 +22,7 @@ from .serializers import (
 )
 from .permisos import visibles, revisa, edita, es_autor, material_visible, PermisoTesis
 from .filtros import FiltroTesis
-from .marca_agua import aplicar_marca_lector
+from .marca_agua import aplicar_marcas
 from notificaciones.servicios import avisar_autores, avisar_revisores
 
 
@@ -117,7 +118,7 @@ class TesisViewSet(viewsets.ModelViewSet):
         )
 
     def perform_destroy(self, instance):
-        archivos = [instance.pdf_original, instance.pdf_marcado] + [
+        archivos = [instance.pdf_original] + [
             m.archivo for m in instance.materiales.all() if m.archivo
         ]
         with transaction.atomic():
@@ -170,8 +171,12 @@ class TesisViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"])
     def pdf(self, request, pk=None):
         tesis = self.get_object()
-        with tesis.pdf_marcado.open("rb") as archivo:
-            salida = aplicar_marca_lector(archivo, request.user, ip_cliente(request))
+        try:
+            with tesis.pdf_original.open("rb") as archivo:
+                salida = aplicar_marcas(archivo, tesis, request.user, ip_cliente(request))
+        except Exception:
+            logging.getLogger(__name__).exception("Error al marcar tesis %s", tesis.pk)
+            return Response({"detail": "No se pudo marcar el PDF."}, status=500)
         registrar(request, tesis, "VER_PDF")
         return respuesta_archivo(salida, f"tesis-{tesis.id}.pdf", True)
 

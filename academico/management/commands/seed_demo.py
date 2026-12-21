@@ -8,7 +8,7 @@ from reportlab.pdfgen import canvas
 from academico.models import Sede, Area, Carrera
 from usuarios.models import Usuario, UsuarioAutorizado, Rol
 from usuarios.serializers import CorreoSerializer
-from tesis.models import Tesis, Estado, TipoTrabajo
+from tesis.models import Tesis, Estado, TipoTrabajo, Periodo
 from tesis.servicios import guardar_tesis
 
 
@@ -80,7 +80,7 @@ class Command(BaseCommand):
         )
         archivos = []
         for tesis in ejemplos:
-            archivos.extend([tesis.pdf_original, tesis.pdf_marcado])
+            archivos.append(tesis.pdf_original)
             archivos.extend(m.archivo for m in tesis.materiales.all() if m.archivo)
         with transaction.atomic():
             ejemplos.delete()
@@ -173,7 +173,7 @@ class Command(BaseCommand):
                 ][i % 3],
                 "tipo": tipo,
                 "anio": 2021 + i % 6,
-                "periodo": 1 + i % 2,
+                "periodo": Periodo.PRIMAVERA if i % 2 else Periodo.OTONO,
                 "carrera": carrera,
                 "sede": sede,
                 "profesor_guia": ["Ana Pérez", "Luis Soto", "María Rojas"][i % 3],
