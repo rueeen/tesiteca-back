@@ -14,7 +14,7 @@ from academico.serializers import (
     tipo_mini,
 )
 from .palabras_clave import PalabrasClaveField, palabras_clave_lista
-from .models import Tesis, AutorTesis, MaterialAdicional, Estado, TipoTrabajo
+from .models import Tesis, AutorTesis, MaterialAdicional, Estado, TipoTrabajo, Periodo
 from .permisos import material_visible, edita, revisa, puede_reenviar
 from .servicios import guardar_tesis
 from .texto import normalizar_resumen, resumen_breve
@@ -94,13 +94,26 @@ class MaterialSerializer(serializers.ModelSerializer):
         return datos
 
 
-class TesisListaSerializer(serializers.ModelSerializer):
+class PeriodoSerializer(serializers.ModelSerializer):
+    periodo = serializers.SerializerMethodField()
+    periodo_texto = serializers.SerializerMethodField()
+
+    def get_periodo(self, obj):
+        if obj.periodo is not None:
+            return {"id": obj.periodo, "nombre": Periodo(obj.periodo).label}
+        return None
+
+    def get_periodo_texto(self, obj):
+        if obj.periodo is None:
+            return str(obj.anio)
+        return f"{obj.anio} · {Periodo(obj.periodo).label}"
+
+
+class TesisListaSerializer(PeriodoSerializer):
     sede = SedeMiniSerializer(read_only=True)
     autores = serializers.SerializerMethodField()
     carrera = CarreraMiniSerializer(read_only=True)
     tipo = serializers.SerializerMethodField()
-    periodo = serializers.SerializerMethodField()
-    periodo_texto = serializers.SerializerMethodField()
     resumen = serializers.SerializerMethodField()
     palabras_clave = serializers.SerializerMethodField()
     tiene_repositorio = serializers.SerializerMethodField()
@@ -133,20 +146,6 @@ class TesisListaSerializer(serializers.ModelSerializer):
     def get_palabras_clave(self, obj):
         return palabras_clave_lista(obj.palabras_clave)
 
-    def get_periodo(self, obj):
-        return (
-            {
-                "id": obj.periodo,
-                "nombre": "Primer semestre" if obj.periodo == 1 else "Segundo semestre",
-            }
-            if obj.periodo
-            else None
-        )
-
-    def get_periodo_texto(self, obj):
-        periodo = self.get_periodo(obj)
-        return f"{obj.anio} · {periodo['nombre']}" if periodo else str(obj.anio)
-
     def get_tipo(self, obj):
         return tipo_mini(obj.tipo)
 
@@ -154,15 +153,13 @@ class TesisListaSerializer(serializers.ModelSerializer):
         return any(m.tipo == "REPOSITORIO" for m in obj.materiales.all())
 
 
-class TesisDetalleSerializer(serializers.ModelSerializer):
+class TesisDetalleSerializer(PeriodoSerializer):
     autores = AutorSerializer(many=True, read_only=True)
     materiales = MaterialSerializer(many=True, read_only=True)
     pdf = serializers.SerializerMethodField()
     carrera = CarreraMiniSerializer(read_only=True)
     sede = SedeMiniSerializer(read_only=True)
     tipo = serializers.SerializerMethodField()
-    periodo = serializers.SerializerMethodField()
-    periodo_texto = serializers.SerializerMethodField()
     palabras_clave = PalabrasClaveField(read_only=True)
     subido_por = UsuarioMiniSerializer(read_only=True)
     revisado_por = UsuarioMiniSerializer(read_only=True)
@@ -203,20 +200,6 @@ class TesisDetalleSerializer(serializers.ModelSerializer):
             "puede_reenviar",
         ]
 
-    def get_periodo(self, obj):
-        return (
-            {
-                "id": obj.periodo,
-                "nombre": "Primer semestre" if obj.periodo == 1 else "Segundo semestre",
-            }
-            if obj.periodo
-            else None
-        )
-
-    def get_periodo_texto(self, obj):
-        periodo = self.get_periodo(obj)
-        return f"{obj.anio} · {periodo['nombre']}" if periodo else str(obj.anio)
-
     def get_tipo(self, obj):
         return tipo_mini(obj.tipo)
 
@@ -251,6 +234,13 @@ class AutoresJSON(serializers.Field):
 
 
 class TesisEscrituraSerializer(serializers.ModelSerializer):
+    periodo = serializers.ChoiceField(
+        choices=Periodo.choices,
+        error_messages=dict.fromkeys(
+            ("invalid_choice", "null", "required"),
+            "Período inválido. Usa 1 (Otoño) o 2 (Primavera).",
+        ),
+    )
     autoriza_publicacion = serializers.BooleanField(required=False)
 
     tipo = serializers.ChoiceField(

@@ -25,7 +25,7 @@ sede=apps.get_model('academico','Sede').objects.create(nombre='Arica',ciudad='Ar
 area=apps.get_model('academico','Area').objects.create(nombre='Informática')
 carrera=apps.get_model('academico','Carrera').objects.create(nombre='Ingeniería',codigo='IEI',area=area)
 u=apps.get_model('usuarios','Usuario').objects.create(email='anterior@inacapmail.cl',nombre_completo='Anterior',password=make_password(None),rol='ESTUDIANTE',sede=sede,carrera=carrera,is_active=True)
-t=apps.get_model('tesis','Tesis').objects.create(titulo='Anterior',resumen='Esta infor-\\nmación quedó cortada.\\nOtro párrafo.',tipo='TESIS',anio=2026,semestre=2,carrera=carrera,sede=sede,subido_por=u,profesor_guia='Guía',pdf_original='IEI/original.pdf',pdf_marcado='IEI/marcado.pdf',hash_sha256='1'*64)
+t=apps.get_model('tesis','Tesis').objects.create(titulo='Anterior',resumen='Esta infor-\\nmación quedó cortada.\\nOtro párrafo.',tipo='TESIS',anio=2026,semestre=2,carrera=carrera,sede=sede,subido_por=u,profesor_guia='Guía',pdf_original='IEI/original.pdf',hash_sha256='1'*64)
 apps.get_model('tesis','AutorTesis').objects.create(tesis=t,usuario=u,nombre_completo='Anterior')
 ejecutor=MigrationExecutor(connection)
 ejecutor.migrate(ejecutor.loader.graph.leaf_nodes())
@@ -77,7 +77,7 @@ u = apps.get_model('usuarios', 'Usuario').objects.create(email='migracion@inacap
 casos = json.loads(Path('tesis/tests_fixtures/resumen_casos.json').read_text())
 Tesis = apps.get_model('tesis', 'Tesis')
 for i, caso in enumerate(casos):
-    Tesis.objects.create(titulo=caso['id'], resumen=caso['entrada'], tipo='TESIS', anio=2026, periodo=2, carrera=carrera, sede=sede, subido_por=u, profesor_guia='Guía', pdf_original=f'IEI/{i}.pdf', pdf_marcado=f'IEI/{i}-marcado.pdf', hash_sha256=f'{i:064x}')
+    Tesis.objects.create(titulo=caso['id'], resumen=caso['entrada'], tipo='TESIS', anio=2026, periodo=2, carrera=carrera, sede=sede, subido_por=u, profesor_guia='Guía', pdf_original=f'IEI/{i}.pdf', hash_sha256=f'{i:064x}')
 ejecutor = MigrationExecutor(connection)
 ejecutor.migrate(ejecutor.loader.graph.leaf_nodes())
 from tesis.models import Tesis as TesisActual
@@ -169,7 +169,7 @@ u=apps.get_model('usuarios','Usuario').objects.create(email='migracion-tipos@ina
 Tesis=apps.get_model('tesis','Tesis')
 ids=[]
 for i,tipo in enumerate(['TESIS','INFORME_PRACTICA','PROYECTO_TITULO']):
-    tesis=Tesis.objects.create(titulo=f'Trabajo anterior {i}',resumen='Resumen conservado',tipo=tipo,anio=2026,periodo=2,carrera=carrera,sede=sede,subido_por=u,profesor_guia='Guía',pdf_original=f'IEI/{i}.pdf',pdf_marcado=f'IEI/{i}-marca.pdf',hash_sha256=f'{i:064x}')
+    tesis=Tesis.objects.create(titulo=f'Trabajo anterior {i}',resumen='Resumen conservado',tipo=tipo,anio=2026,periodo=2,carrera=carrera,sede=sede,subido_por=u,profesor_guia='Guía',pdf_original=f'IEI/{i}.pdf',hash_sha256=f'{i:064x}')
     ids.append(tesis.pk)
 ejecutor=MigrationExecutor(connection)
 ejecutor.migrate(ejecutor.loader.graph.leaf_nodes())
@@ -221,7 +221,7 @@ carrera=apps.get_model('academico','Carrera').objects.create(nombre='Ingeniería
 u=apps.get_model('usuarios','Usuario').objects.create(email='privacidad-migracion@inacap.cl',nombre_completo='Autor histórico',rol='ADMIN')
 Tesis=apps.get_model('tesis','Tesis')
 for i,estado in enumerate(['PUBLICADA','EN_REVISION']):
-    t=Tesis.objects.create(titulo=f'Conservada {i}',resumen='Resumen',tipo='PROYECTO_TITULO',estado=estado,anio=2026,carrera=carrera,sede=sede,subido_por=u,profesor_guia='Guía',pdf_original=f'original-{i}.pdf',pdf_marcado=f'marcado-{i}.pdf',hash_sha256=f'{i:064x}')
+    t=Tesis.objects.create(titulo=f'Conservada {i}',resumen='Resumen',tipo='PROYECTO_TITULO',estado=estado,anio=2026,carrera=carrera,sede=sede,subido_por=u,profesor_guia='Guía',pdf_original=f'original-{i}.pdf',hash_sha256=f'{i:064x}')
     apps.get_model('tesis','AutorTesis').objects.create(tesis=t,usuario=u,nombre_completo='Autor histórico',email=u.email)
     apps.get_model('tesis','RegistroAcceso').objects.create(tesis=t,usuario=u,accion='VER_PDF',ip=['200.1.2.99','2001:db8:abcd:1234::1'][i],user_agent='Agente completo histórico')
 apps.get_model('notificaciones','Notificacion').objects.create(usuario=u,tipo='TESIS_APROBADA',titulo='Aprobada antes',mensaje='',enlace='/',datos={'tesis_id':t.pk})
@@ -236,6 +236,16 @@ assert not RegistroAcceso.objects.exclude(user_agent='').exists()
 assert AutorTesis.objects.filter(nombre_completo='Autor histórico',email=u.email).count()==2
 assert set(Tesis.objects.values_list('pdf_original',flat=True))=={'original-0.pdf','original-1.pdf'}
 assert Usuario.objects.get(pk=u.pk).politica_aceptada_en is None
+assert not Tesis.objects.filter(pdf_optimizado=True).exists()
+ejecutor=MigrationExecutor(connection)
+anterior=[('tesis','0010_privacidad_datos_legados')]
+estado=ejecutor.migrate(anterior)
+Anterior=estado.apps.get_model('tesis','Tesis')
+assert Anterior.objects.filter(pdf_marcado='').count()==2
+ejecutor=MigrationExecutor(connection)
+ejecutor.migrate(ejecutor.loader.graph.leaf_nodes())
+assert set(Tesis.objects.values_list('pdf_original',flat=True))=={'original-0.pdf','original-1.pdf'}
+
 """
         with tempfile.TemporaryDirectory() as carpeta:
             resultado = subprocess.run(

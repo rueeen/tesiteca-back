@@ -73,7 +73,6 @@ def anonimizar_usuario(usuario, motivo, ejecutado_por=None):
     for tesis in pendientes.prefetch_related("materiales"):
         for archivo in [
             tesis.pdf_original,
-            tesis.pdf_marcado,
             *(m.archivo for m in tesis.materiales.all()),
         ]:
             if archivo and archivo.name:
