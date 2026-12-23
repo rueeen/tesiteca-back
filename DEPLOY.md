@@ -190,7 +190,9 @@ python manage.py optimizar_pdfs --limite 5
 
 Comprueba que la base y `PRIVATE_MEDIA_ROOT` correspondan a la misma instalación y revisa el recuento antes de confirmar. La limpieza incluye cualquier archivo privado sin referencia, excepto enlaces simbólicos y archivos de menos de una hora. Evita subidas simultáneas durante la limpieza.
 
-Repite la optimización en lotes de cinco hasta que no queden pendientes. Revisa los errores y reintenta con `--id N` tras reparar el archivo. Reserva espacio para guardar un PDF nuevo antes de retirar el anterior. Termina con `python manage.py verificar_deploy`.
+Continúa con `python manage.py optimizar_pdfs --desde-id N --limite 5`, sustituyendo N por el último ID procesado del lote anterior, incluso si hubo errores. Repite hasta que el contador de restantes llegue a cero. El total de pendientes en la base incluye los fallos anteriores. Repara esos archivos y reintenta cada uno con `--id N`.
+
+Para revisar también las tesis ya optimizadas, incluidas las fotos con perfil ICC, añade `--incluir-optimizadas` desde el primer lote y mantenlo al avanzar con `--desde-id N`. Simula primero con `--dry-run` y usa el mismo punto de partida al aplicar el lote. Reserva espacio para guardar un PDF nuevo antes de retirar el anterior. Termina con `python manage.py verificar_deploy`.
 
 Toda cuenta necesita correo validado por enlace y aprobación registrada. Aprobar antes del correo mantiene PENDIENTE_VERIFICACION y al validar queda ACTIVA; validar antes mantiene PENDIENTE_APROBACION hasta la aprobación. La lista blanca sigue preaprobando con `PREAPROBACION_LISTA_BLANCA=True` (default); poner False obliga a resolver las solicitudes desde el panel. No deshabilita el requisito de correo en ninguno de los dos modos.
 

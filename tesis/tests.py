@@ -1612,3 +1612,73 @@ class BackendTests(APITestCase):
             self.assertTrue(
                 all(ruta.exists() for ruta in [*protegidos, reciente, enlace])
             )
+
+    def test_desde_id_avanza_tras_lote_con_errores(self):
+        from io import StringIO
+        from pathlib import Path
+        from django.core.management import call_command
+
+        registros = [self.tesis(titulo=f"Lote {i}") for i in range(4)]
+        Tesis.objects.update(pdf_optimizado=False)
+        for tesis in registros[:2]:
+            Path(tesis.pdf_original.path).unlink()
+        salida = StringIO()
+        call_command("optimizar_pdfs", limite=2, stdout=salida, stderr=StringIO())
+        self.assertIn("Errores: 2", salida.getvalue())
+        self.assertIn(
+            f"Último ID procesado: {registros[1].pk}. Restantes: 2", salida.getvalue()
+        )
+        self.assertIn("Total de pendientes en la base: 4", salida.getvalue())
+        salida = StringIO()
+        call_command(
+            "optimizar_pdfs",
+            "--desde-id",
+            str(registros[1].pk),
+            limite=2,
+            stdout=salida,
+        )
+        self.assertIn("Restantes: 0", salida.getvalue())
+        self.assertIn("Total de pendientes en la base: 2", salida.getvalue())
+        self.assertCountEqual(Tesis.objects.filter(pdf_optimizado=True), registros[2:])
+
+    def test_optimizar_id_inexistente_y_ya_optimizada(self):
+        from io import StringIO
+        from django.core.management import CommandError, call_command
+
+        tesis = self.tesis()
+        with self.assertRaises(CommandError):
+            call_command("optimizar_pdfs", id=tesis.pk + 1)
+        salida = StringIO()
+        call_command("optimizar_pdfs", id=tesis.pk, stdout=salida)
+        self.assertIn("ya optimizada", salida.getvalue())
+
+    def test_incluir_optimizadas_y_proteger_reemplazo_concurrente(self):
+        from io import StringIO
+        from pathlib import Path
+        from django.core.management import call_command
+        from .management.commands.optimizar_pdfs import guardar_resultado
+
+        tesis = self.tesis()
+        anterior = Path(tesis.pdf_original.path)
+        with anterior.open("ab") as archivo:
+            archivo.write(b" " * 4096)
+        tamano = anterior.stat().st_size
+        self.assertTrue(tesis.pdf_optimizado)
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command(
+                "optimizar_pdfs",
+                "--incluir-optimizadas",
+                id=tesis.pk,
+                stdout=StringIO(),
+            )
+        actual = Tesis.objects.get(pk=tesis.pk)
+        self.assertTrue(actual.pdf_optimizado)
+        self.assertLess(actual.tamano_bytes, tamano)
+        self.assertFalse(anterior.exists())
+        with self.assertRaisesMessage(ValueError, "La tesis cambió"):
+            guardar_resultado(tesis, b"resultado obsoleto", True)
+        tesis.refresh_from_db()
+        self.assertEqual(tesis.pdf_original.name, actual.pdf_original.name)
+        self.assertEqual(
+            list(Path(self.directorio).rglob("*.pdf")), [Path(actual.pdf_original.path)]
+        )
