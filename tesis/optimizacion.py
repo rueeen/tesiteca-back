@@ -7,6 +7,7 @@ from time import monotonic
 from django.conf import settings
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import NameObject
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,16 @@ def _reducir_foto(pagina, clave, objeto):
     ultimo = filtros[-1] if isinstance(filtros, list) else filtros
     if ultimo != "/DCTDecode" or "/Mask" in objeto or "/SMask" in objeto:
         return False
-    if objeto.get("/ColorSpace") not in ("/DeviceRGB", "/DeviceGray"):
+    if "/Decode" in objeto or "/DecodeParms" in objeto or "/ColorSpace" not in objeto:
+        return False
+    espacio = objeto["/ColorSpace"]
+    if isinstance(espacio, list) and len(espacio) == 2 and espacio[0] == "/ICCBased":
+        canales = espacio[1].get_object()["/N"]
+        if canales not in (1, 3):
+            return False
+    elif espacio in ("/DeviceRGB", "/DeviceGray"):
+        canales = 3 if espacio == "/DeviceRGB" else 1
+    else:
         return False
     if objeto["/Width"] * objeto["/Height"] > 40_000_000:
         return False
@@ -44,6 +54,8 @@ def _reducir_foto(pagina, clave, objeto):
     with Image.open(BytesIO(jpeg)) as foto:
         if foto.mode not in ("RGB", "L") or foto.width * foto.height > 40_000_000:
             return False
+        if len(foto.getbands()) != canales:
+            return False
         maximo = settings.PDF_IMAGEN_MAX_PX
         if max(foto.size) > maximo:
             foto.thumbnail((maximo, maximo), Image.Resampling.LANCZOS)
@@ -52,7 +64,12 @@ def _reducir_foto(pagina, clave, objeto):
         foto.save(prueba, "JPEG", quality=calidad)
         if prueba.tell() * 10 > len(jpeg) * 9:
             return False
-        pagina.images[clave].replace(foto, quality=calidad)
+        # replace sustituye el XObject y asigna un espacio de dispositivo.
+        color_original = objeto.raw_get("/ColorSpace")
+        imagen = pagina.images[clave]
+        imagen.replace(foto, quality=calidad)
+        nuevo = imagen.indirect_reference.get_object()
+        nuevo[NameObject("/ColorSpace")] = color_original
         return True
 
 

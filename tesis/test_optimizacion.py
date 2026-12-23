@@ -7,6 +7,8 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
     DictionaryObject,
+    DecodedStreamObject,
+    IndirectObject,
     NameObject,
     NumberObject,
     TextStringObject,
@@ -125,3 +127,57 @@ class OptimizacionTests(SimpleTestCase):
         with override_settings(PDF_OPTIMIZAR_SEGUNDOS=0):
             self.assertEqual(optimizar_pdf(datos), (base, False))
             self.assertLess(len(optimizar_pdf(datos, sin_limite=True)[0]), len(base))
+
+    def test_grises_con_decode_o_decodeparms_no_se_recomprimen(self):
+        for clave, valor in (
+            ("/Decode", ArrayObject([NumberObject(1), NumberObject(0)])),
+            ("/DecodeParms", DictionaryObject()),
+        ):
+            with self.subTest(clave=clave):
+                escritor = PdfWriter(
+                    clone_from=BytesIO(pdf_foto("L", tamano=(400, 200)))
+                )
+                foto = objeto(escritor.pages[0])
+                foto[NameObject(clave)] = valor
+                jpeg = foto.get_data()
+                resultado, completa = optimizar_pdf(serializar(escritor))
+                self.assertTrue(completa)
+                nueva = objeto(PdfReader(BytesIO(resultado)).pages[0])
+                self.assertEqual(nueva.get_data(), jpeg)
+                self.assertEqual(nueva[clave], valor)
+
+    def test_icc_conserva_perfil_y_solo_reduce_canales_compatibles(self):
+        for modo, canales, reducir in (
+            ("RGB", 3, True),
+            ("L", 1, True),
+            ("CMYK", 4, False),
+            ("RGB", 1, False),
+            ("L", 3, False),
+            ("RGB", 4, False),
+        ):
+            with self.subTest(modo=modo, canales=canales):
+                escritor = PdfWriter(
+                    clone_from=BytesIO(pdf_foto(modo, tamano=(400, 200)))
+                )
+                foto = objeto(escritor.pages[0])
+                jpeg = foto.get_data()
+                perfil = DecodedStreamObject()
+                perfil.set_data(b"perfil de prueba")
+                perfil[NameObject("/N")] = NumberObject(canales)
+                espacio = ArrayObject(
+                    [NameObject("/ICCBased"), escritor._add_object(perfil)]
+                )
+                foto[NameObject("/ColorSpace")] = escritor._add_object(espacio)
+                resultado, completa = optimizar_pdf(serializar(escritor))
+                self.assertTrue(completa)
+                nueva = objeto(PdfReader(BytesIO(resultado)).pages[0])
+                self.assertIsInstance(nueva.raw_get("/ColorSpace"), IndirectObject)
+                color = nueva["/ColorSpace"]
+                self.assertEqual(color[0], "/ICCBased")
+                self.assertEqual(color[1].get_object()["/N"], canales)
+                self.assertEqual(color[1].get_object().get_data(), perfil.get_data())
+                if reducir:
+                    self.assertLessEqual(len(nueva.get_data()), len(jpeg) * 0.9)
+                    self.assertEqual(Image.open(BytesIO(nueva.get_data())).mode, modo)
+                else:
+                    self.assertEqual(nueva.get_data(), jpeg)
