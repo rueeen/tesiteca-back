@@ -2,6 +2,7 @@
 
 import logging
 from io import BytesIO
+from math import isclose
 from time import monotonic
 
 from django.conf import settings
@@ -22,8 +23,16 @@ def _serializar(escritor, geometria, anterior):
     if salida.tell() >= len(anterior):
         return anterior
     salida.seek(0)
-    if _geometria(PdfReader(salida)) != geometria:
+    nueva = _geometria(PdfReader(salida))
+    if len(nueva) != len(geometria):
         raise ValueError("Cambió la geometría del PDF")
+    for (media, crop, rotacion), (otra_media, otro_crop, giro) in zip(geometria, nueva):
+        # pypdf redondea las coordenadas al escribirlas. La rotación sigue siendo exacta.
+        if rotacion != giro or not all(
+            isclose(float(a), float(b), rel_tol=0, abs_tol=0.01)
+            for a, b in zip(media + crop, otra_media + otro_crop, strict=True)
+        ):
+            raise ValueError("Cambió la geometría del PDF")
     return salida.getvalue()
 
 

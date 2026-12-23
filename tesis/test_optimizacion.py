@@ -181,3 +181,46 @@ class OptimizacionTests(SimpleTestCase):
                     self.assertEqual(Image.open(BytesIO(nueva.get_data())).mode, modo)
                 else:
                     self.assertEqual(nueva.get_data(), jpeg)
+
+    def test_redondeo_a4_de_libreoffice_permite_optimizar(self):
+        escritor = PdfWriter(clone_from=BytesIO(pdf_foto()))
+        # Reservar el mismo ancho en bytes para mantener intacta la tabla xref.
+        escritor.pages[1].mediabox.upper_right = (1111111111111111, 2222222222222222)
+        marcador = b"/MediaBox [ 0 0 1111111111111111 2222222222222222 ]"
+        caja = b"/MediaBox [ 0 0 595.303937007874 841.889763779528 ]"
+        self.assertEqual(len(marcador), len(caja))
+        datos = serializar(escritor).replace(marcador, caja, 1)
+        self.assertIn(caja, datos)
+        pagina = PdfReader(BytesIO(datos)).pages[1]
+        self.assertEqual(
+            tuple(map(float, pagina.mediabox)),
+            (0, 0, 595.303937007874, 841.889763779528),
+        )
+        resultado, completa = optimizar_pdf(datos)
+        self.assertTrue(completa)
+        self.assertLess(len(resultado), len(datos))
+
+    def test_rechaza_cambios_de_caja_rotacion_o_numero_de_paginas(self):
+        # El relleno garantiza que la salida sea menor y se valide su geometría.
+        datos = pdf_foto(tamano=(100, 100)) + b" " * 4096
+        escribir = PdfWriter.write
+        for cambio in ("mediabox", "cropbox", "rotacion", "paginas"):
+            with self.subTest(cambio=cambio):
+
+                def alterar(escritor, salida, cambio=cambio):
+                    pagina = escritor.pages[0]
+                    if cambio == "paginas":
+                        del escritor.pages[-1]
+                    elif cambio == "rotacion":
+                        pagina.rotate(90)
+                    else:
+                        caja = getattr(pagina, cambio)
+                        caja.left = float(caja.left) + 1
+                    return escribir(escritor, salida)
+
+                with (
+                    patch.object(PdfWriter, "write", alterar),
+                    self.assertLogs("tesis.optimizacion", "WARNING") as registro,
+                ):
+                    self.assertEqual(optimizar_pdf(datos), (datos, False))
+                self.assertIn("Cambió la geometría del PDF", registro.output[0])
